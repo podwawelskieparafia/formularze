@@ -176,6 +176,9 @@ button:disabled { opacity: .6; cursor: progress; }
 .form-msg { color: var(--danger); font-size: .9rem; }
 .form-msg:empty { display: none; }
 .privacy { color: var(--muted); font-size: .84rem; margin: 16px 0 0; }
+.privacy a { color: var(--gold-dark); text-underline-offset: 3px; }
+.privacy a:hover { color: var(--heading); }
+.privacy a:focus-visible { outline: none; border-radius: 2px; box-shadow: 0 0 0 3px var(--focus); }
 
 .done { text-align: center; padding: 40px 20px; border: 1px solid var(--border); }
 .done:focus { outline: none; }
