@@ -24,8 +24,9 @@
  *
  * "Sprawdź termin": po podaniu adresu strona pokazuje "Data wizyty", "Godzina wizyty" i "Ksiądz",
  * gdy Status = "Zaplanowane" (albo informację, że wizyta już się odbyła). W każdym innym
- * przypadku odpowiedź jest ta sama ("termin nieustalony"), więc po adresie nie da się
- * sprawdzić, kto złożył zgłoszenie. Imiona, telefony i uwagi nie opuszczają arkusza.
+ * przypadku pokazuje ogólne dni odwiedzin budynku z zakładki "Podział kolędy" (jeśli są) oraz
+ * informację, czy pod tym adresem jest zgłoszenie (odwołane się nie liczą). Widzi to każdy, kto
+ * wpisze adres (decyzja parafii). Imiona, telefony i uwagi nie opuszczają arkusza.
  *
  * Listy wizyt dla księży: w arkuszu menu "Kolęda" -> "Listy wizyt na dzień…". Po wybraniu dnia
  * w folderze na Dysku (link w "Ustawieniach") powstaje Dokument Google: osobna strona dla
@@ -36,6 +37,8 @@
  * Arkusze księży: w "Ustawieniach" obok każdego księdza wpisz jego konto Google, w zakładce
  * "Podział kolędy" (stały zestaw budynków) wybierz z listy księdza przy każdym budynku, potem
  * menu "Kolęda" -> "Arkusze księży: utwórz / odśwież".
+ * Obok księdza są dwie kolumny na daty odwiedzin budynku: dopołudniowych (9–14) i popołudniowych (16–21).
+ * Te daty widać na stronie w "Sprawdź termin", dopóki mieszkanie nie ma własnego terminu.
  * Każdy ksiądz dostaje osobny arkusz Google tylko ze swoimi zgłoszeniami, udostępniony tylko
  * jemu (folder z tymi arkuszami zostaw nieudostępniony). Ksiądz wpisuje datę, godzinę, status
  * i uwagi; po każdej jego zmianie (i co 10 minut) trafiają one do zakładki zgłoszeń, a zmiany
@@ -134,6 +137,23 @@ const PODZIAL_START = [
   ['ks. Maciej Medes', 'Słomiana', '*'], ['ks. Maciej Medes', 'Komandosów', '2, 4, 6'],
   ['ks. Maciej Medes', 'Rozdroże', '*']
 ];
+// Kolumny D i E: kiedy ksiądz odwiedza budynek (daty wpisuje kancelaria). Godziny: PORA_HOURS.
+const PODZIAL_DATES_COL = 4;
+const PODZIAL_DATES = ['Odwiedziny dopołudniowe (9–14)', 'Odwiedziny popołudniowe (16–21)'];
+// Daty 2026/27 (ogłoszenie parafii), wpisywane raz, przy dodawaniu tych kolumn.
+// "nr: dzień/dzień" = przed południem/po południu, w styczniu 2027; puste = brak odwiedzin o tej porze.
+const PODZIAL_DATES_START = {
+  'Komandosów': '2: 9/9, 3: 4/4, 4: 9/13, 5: 4/5, 6: 9/14, 7: 4/5, 9: 5/7, 10: 5/7, 11: 8/7, 12: 8/8, 14: 8/8, ' +
+    '15: 8/11, 16: 11/12, 17: 11/15, 19: 12/12, 23: 12/15, 25: 12/18, 27: 12/18',
+  'Ludwinowska': 'cała ulica: /19',
+  'Rozdroże': '17: 16/16, 17b: 16/16, 17c: 16/16, 21b: 16/16, 21d: 16/16, 21e: 16/16, domy: /20',
+  'Słomiana': '1: 2/2, 3: 2/2, 5: 2/2, 9: 2/4, 11: 2/4, 13: 4/4, 15: 4/4, 19: 4/5, 21: 4/5, 23: 4/5, 25: 5/7, 27: 5/7',
+  'Turecka': 'cała ulica: /19',
+  'Zatorska': 'cała ulica: /19'
+};
+// Ulice, na których popołudniowe odwiedziny zaczynają się później (ogłoszenie: „od 17.00”).
+const PM_FROM = { 'Ludwinowska': '17:00' };
+const DATES_MAX_AGE = 60;   // dni; starszych dat (poprzednia kolęda) strona nie pokazuje
 // Poprzednie nazwy kolumn; setup zamienia je na obecne (dane zostają).
 const RENAMED_COLS = { 'Termin wizyty': 'Data wizyty' };
 
@@ -248,6 +268,19 @@ function setupPodzial_(ss) {
   if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, 3).setNumberFormat('@').setValues(add);
 
   const rows = Math.max(sh.getMaxRows() - 1, 1);
+  // Daty odwiedzin: nagłówki i daty z ogłoszenia tylko za pierwszym razem, potem zostają wpisy kancelarii.
+  const dHead = sh.getRange(1, PODZIAL_DATES_COL, 1, 2);
+  if (dHead.getDisplayValues()[0].every(x => !x.trim())) {
+    dHead.setValues([PODZIAL_DATES]);
+    seedDates_(sh);
+  }
+  dHead.setFontWeight('bold').setBackground('#fff2cc').setWrap(true)
+    .setNote('Dzień odwiedzin w tym budynku. Dwuklik na komórce otwiera kalendarz. Puste = brak odwiedzin o tej porze. ' +
+      'Te daty widać na stronie w „Sprawdź termin”, dopóki mieszkanie nie ma własnego terminu.');
+  sh.setColumnWidth(PODZIAL_DATES_COL, 170); sh.setColumnWidth(PODZIAL_DATES_COL + 1, 170);
+  sh.getRange(2, PODZIAL_DATES_COL, rows, 2).setBackground('#fffbea').setHorizontalAlignment('left')
+    .setNumberFormat('dd.mm.yyyy" "ddd')
+    .setDataValidation(SpreadsheetApp.newDataValidation().requireDate().setAllowInvalid(false).build());
   sh.getRange(1, 1, 1, 3).setFontWeight('bold').setBackground('#e8eaed');
   sh.getRange(1, 3).setBackground('#fff2cc');
   sh.setFrozenRows(1);
@@ -264,6 +297,25 @@ function setupPodzial_(ss) {
   // Ulice i numery są stałe: przy próbie zmiany Arkusze ostrzegają.
   sh.getProtections(SpreadsheetApp.ProtectionType.RANGE).forEach(p => { if (p.getDescription() === PODZIAL_LOCK) p.remove(); });
   sh.getRange(2, 1, rows, 2).protect().setDescription(PODZIAL_LOCK).setWarningOnly(true);
+}
+
+// Wpisuje daty odwiedzin 2026/27 w puste komórki przy budynkach z ogłoszenia.
+function seedDates_(sh) {
+  const n = sh.getLastRow() - 1;
+  if (n < 1) return;
+  const day = Object.create(null);   // "ulica|nr" -> [data przed południem, data po południu]
+  Object.keys(PODZIAL_DATES_START).forEach(function (ulica) {
+    PODZIAL_DATES_START[ulica].split(',').forEach(function (x) {
+      const p = x.split(':');
+      day[ulica + '|' + nr_(p[0])] = p[1].trim().split('/').map(d => d ? new Date(2027, 0, +d, 12) : '');
+    });
+  });
+  const adr = sh.getRange(2, 1, n, 2).getDisplayValues();
+  const cells = sh.getRange(2, PODZIAL_DATES_COL, n, 2);
+  cells.setValues(cells.getValues().map(function (r, i) {
+    const d = day[adr[i][0].trim() + '|' + nr_(adr[i][1])] || ['', ''];
+    return r.map((v, k) => v === '' ? d[k] : v);
+  }));
 }
 
 // Podział 2026/27: "ulica|nr" (albo "ulica|*") -> ksiądz z listy w "Ustawieniach". Księdza szukamy
@@ -318,6 +370,25 @@ function podzial_(priests, warnings) {
 function ownerOf_(pod, ulica, dom) {
   const u = pod[ulica];
   return u ? u[nr_(dom)] || u['*'] || '' : '';
+}
+
+// Ogólne dni odwiedzin budynku z "Podziału kolędy" (dla strony): osobny wiersz budynku,
+// a gdy go nie ma, wiersz "cała ulica" / "domy" / "pozostałe". Bez dat: null.
+function buildingDates_(ulica, dom) {
+  if (ODD_ONLY.indexOf(ulica) !== -1 && parseInt(dom, 10) % 2 !== 1) return null;
+  const sh = ss_().getSheetByName(PODZIAL);
+  if (!sh || sh.getLastRow() < 2) return null;
+  const rows = sh.getDataRange().getValues().slice(1).filter(r => String(r[0]).trim() === ulica);
+  const row = rows.find(r => nr_(r[1]) === nr_(dom)) ||
+    rows.find(r => REST.indexOf(String(r[1]).trim().toLowerCase()) !== -1);
+  if (!row) return null;
+  const terminy = [];
+  PORA_HOURS.forEach(function (p, i) {
+    const d = date_(row[PODZIAL_DATES_COL - 1 + i]);
+    if (!d || Date.now() - d.getTime() > DATES_MAX_AGE * 86400000) return;
+    terminy.push({ data: day_(d), od: (i === 1 && PM_FROM[ulica]) || p[1], do: p[2] });
+  });
+  return terminy.length ? { wynik: 'ogolny', terminy: terminy, ksiadz: String(row[2]).trim().slice(0, 80) } : null;
 }
 
 // Zakładka danego roku; gdy jej nie ma, powstaje (na początku, jako pierwsza).
@@ -563,9 +634,9 @@ function handlePost_(p) {
 
 // ---------- "Sprawdź termin" ----------
 
-// Szuka zgłoszenia w zakładce bieżącego roku po adresie (ulica, nr domu, nr mieszkania).
-// Zwraca tylko: zaplanowane (data, godzina), po wizycie albo "brak" - to samo dla
-// zgłoszenia nowego, odwołanego i nieistniejącego.
+// Najpierw szuka zgłoszenia w zakładce bieżącego roku po adresie (ulica, nr domu, nr mieszkania):
+// zaplanowane (data, godzina) albo po wizycie. Gdy terminu nie ma, ogólne dni odwiedzin budynku
+// z "Podziału kolędy", a bez nich "brak"; w obu wypadkach "zgloszenie" = czy adres jest zgłoszony.
 function lookup_(p) {
   const ulica = clean_(p.ulica, 80);
   const dom = nr_(clean_(p.nr_domu, 10));
@@ -579,15 +650,22 @@ function lookup_(p) {
   if (count >= MAX_LOOKUPS_PER_HOUR) return json_({ ok: false, error: 'rate_limited' });
   cache.put(key, String(count + 1), 3600);
 
+  const v = findVisit_(ulica, dom, lokal);
+  if (v && v.wynik !== 'brak') return json_(Object.assign({ ok: true }, v));
+  return json_(Object.assign({ ok: true, zgloszenie: !!v }, buildingDates_(ulica, dom) || { wynik: 'brak' }));
+}
+
+// Najważniejsze zgłoszenie pod tym adresem ("brak" = bez ustalonego terminu); bez zgłoszenia null.
+function findVisit_(ulica, dom, lokal) {
   const s = settings_();
   const sh = s.rok ? ss_().getSheetByName(PREFIX + s.rok) : null;
-  if (!sh || sh.getLastRow() < 2) return json_({ ok: true, wynik: 'brak' });
+  if (!sh || sh.getLastRow() < 2) return null;
   const rng = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn());
   const vals = rng.getValues();
   const disp = rng.getDisplayValues();   // godzina dokładnie tak, jak widać w arkuszu
   const col = Object.create(null);
   vals[0].forEach(function (h, i) { if (h !== '' && !(h in col)) col[h] = i; });
-  if (col['Ulica'] === undefined || col['Nr domu'] === undefined) return json_({ ok: true, wynik: 'brak' });
+  if (col['Ulica'] === undefined || col['Nr domu'] === undefined) return null;
   const cell = (r, h) => (col[h] === undefined ? '' : r[col[h]]);
 
   let best = null;
@@ -595,10 +673,11 @@ function lookup_(p) {
     const r = vals[i];
     if (String(cell(r, 'Ulica')).trim() !== ulica) continue;
     if (nr_(cell(r, 'Nr domu')) !== dom || nr_(cell(r, 'Nr mieszkania')) !== lokal) continue;
+    if (String(cell(r, 'Status')).trim() === 'Odwołane') continue;
     const res = visit_(r, disp[i], cell);
     if (!best || RANK[res.wynik] < RANK[best.wynik]) best = res;
   }
-  return json_(Object.assign({ ok: true }, best || { wynik: 'brak' }));
+  return best;
 }
 
 function visit_(r, d, cell) {

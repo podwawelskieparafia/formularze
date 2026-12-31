@@ -240,6 +240,7 @@
   var dayFmt = new Intl.DateTimeFormat("pl-PL", { day: "numeric", month: "long", year: "numeric" });
   var monFmt = new Intl.DateTimeFormat("pl-PL", { month: "short" });
   var wdFmt = new Intl.DateTimeFormat("pl-PL", { weekday: "short" });
+  var wdLongFmt = new Intl.DateTimeFormat("pl-PL", { weekday: "long" });
 
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -285,20 +286,69 @@
     return true;
   }
 
+  // Czy adres jest zgłoszony (gdy nie ma jeszcze własnego terminu). Starsza wersja skryptu
+  // nie podaje tej informacji: wtedy null.
+  function registration(box, res) {
+    if (typeof res.zgloszenie !== "boolean") return null;
+    if (res.zgloszenie) {
+      return { title: "Zgłoszenie pod tym adresem jest zarejestrowane",
+        text: "Dokładny termin wizyty pojawi się tutaj, gdy ustali go ksiądz odpowiedzialny za Państwa rejon." };
+    }
+    var flat = box.closest("form").querySelector('[name="nr_mieszkania"]').value.trim();
+    return { title: flat ? "Pod tym adresem nie ma zgłoszenia" : "Nie znaleźliśmy zgłoszenia bez numeru mieszkania",
+      text: (flat ? "Prosimy sprawdzić, czy adres jest wpisany tak samo jak w zgłoszeniu. "
+        : "W bloku prosimy wpisać też numer mieszkania. ") + KANCELARIA };
+  }
+
+  // Mieszkanie bez własnego terminu: ogólne dni odwiedzin budynku (z zakładki „Podział kolędy”).
+  function generalDates(box, res) {
+    var today = new Date(), future = false;
+    today.setHours(0, 0, 0, 0);
+    var list = el("ul", "visit-days");
+    (res.terminy || []).forEach(function (t) {
+      var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t.data || "");
+      if (!m) return;
+      var d = new Date(+m[1], +m[2] - 1, +m[3]);
+      if (d >= today) future = true;
+      var li = el("li");
+      li.append(el("strong", null, nb(wdLongFmt.format(d) + ", " + dayFmt.format(d) + " r.")),
+        document.createTextNode(", " + nb("godz. " + t.od + "\u2060–\u2060" + t.do)));
+      list.append(li);
+    });
+    if (!list.children.length) return false;
+    var who = String(res.ksiadz || "").trim();
+    var text = el("p", "visit-text");
+    text.append(el("strong", null, who ? who.charAt(0).toUpperCase() + who.slice(1) : "Kapłan"),
+      document.createTextNode(" odwiedza ten budynek:"));
+    var reg = registration(box, res);
+    var body = el("div", "visit");
+    body.append(el("span", "visit-lead", "Ogólny terminarz odwiedzin"), text, list);
+    if (!future) body.append(el("span", "visit-note", "Te dni już minęły. W sprawie wizyty prosimy o kontakt. " + KANCELARIA));
+    else if (!reg) body.append(el("span", "visit-note", "To terminarz całego budynku."));
+    if (reg) {
+      var note = el("span", "visit-note");
+      note.append(el("strong", null, reg.title + "."));
+      if (future) note.append(" " + reg.text);
+      body.append(note);
+    }
+    box.append(body);
+    return true;
+  }
+
   function showResult(box, res) {
     var w = res && res.wynik;
     box.textContent = "";
     box.className = "lookup-result";
-    if (!(w === "zaplanowane" && plannedVisit(box, res))) {
+    if (!(w === "zaplanowane" && plannedVisit(box, res)) && !(w === "ogolny" && generalDates(box, res))) {
       var title, text;
       if (w === "po") {
         title = "Wizyta już się odbyła";
         text = "Dziękujemy za przyjęcie kapłana.";
       } else {
-        // Serwer celowo nie odróżnia „zgłoszenie czeka” od „nie ma zgłoszenia” (prywatność).
-        box.classList.add("is-missing");
-        title = "Termin nie jest jeszcze ustalony";
-        text = "Jeśli zgłoszenie zostało wysłane, termin pojawi się tutaj, gdy kancelaria go ustali. " +
+        var reg = registration(box, res || {});
+        if (!(reg && res.zgloszenie)) box.classList.add("is-missing");
+        title = reg ? reg.title : "Termin nie jest jeszcze ustalony";
+        text = reg ? reg.text : "Jeśli zgłoszenie zostało wysłane, termin pojawi się tutaj, gdy ustali go ksiądz. " +
           "Sprawdź też, czy adres jest wpisany tak samo jak w zgłoszeniu. " + KANCELARIA;
       }
       box.append(el("strong", null, title), el("span", null, text));
