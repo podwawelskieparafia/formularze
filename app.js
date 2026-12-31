@@ -240,7 +240,6 @@
   var dayFmt = new Intl.DateTimeFormat("pl-PL", { day: "numeric", month: "long", year: "numeric" });
   var monFmt = new Intl.DateTimeFormat("pl-PL", { month: "short" });
   var wdFmt = new Intl.DateTimeFormat("pl-PL", { weekday: "short" });
-  var wdLongFmt = new Intl.DateTimeFormat("pl-PL", { weekday: "long" });
 
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -250,6 +249,16 @@
   }
   function nb(s) { return s.replace(/ /g, " "); }
 
+  // Kartka z kalendarza.
+  function calTile(d) {
+    var cal = el("div", "cal");
+    cal.setAttribute("aria-hidden", "true");
+    cal.append(el("span", "cal-mon", monFmt.format(d).replace(".", "")),
+      el("span", "cal-day", String(d.getDate())),
+      el("span", "cal-wd", wdFmt.format(d)));
+    return cal;
+  }
+
   // Zaplanowana wizyta jako ogłoszenie, np.:
   // „Ks. Jan Kowalski odwiedzi Państwa we wtorek, 5 stycznia 2027 r., około godz. 16:00.”
   function plannedVisit(box, res) {
@@ -258,12 +267,6 @@
     var d = new Date(+m[1], +m[2] - 1, +m[3]);
     var g = String(res.godzina || "").trim();
     var who = String(res.ksiadz || "").trim();
-
-    var cal = el("div", "cal");
-    cal.setAttribute("aria-hidden", "true");
-    cal.append(el("span", "cal-mon", monFmt.format(d).replace(".", "")),
-      el("span", "cal-day", String(d.getDate())),
-      el("span", "cal-wd", wdFmt.format(d)));
 
     var text = el("p", "visit-text");
     function add(t, bold) { text.append(bold ? el("strong", null, t) : document.createTextNode(t)); }
@@ -282,7 +285,7 @@
         ? "Godzina jest orientacyjna: kapłan może przyjść do 30 minut wcześniej lub później."
         : "Dokładną godzinę wizyty poda kancelaria parafialna."));
     box.classList.add("is-planned");
-    box.append(cal, body);
+    box.append(calTile(d), body);
     return true;
   }
 
@@ -295,34 +298,43 @@
         text: "Dokładny termin wizyty pojawi się tutaj, gdy ustali go ksiądz odpowiedzialny za Państwa rejon." };
     }
     var flat = box.closest("form").querySelector('[name="nr_mieszkania"]').value.trim();
-    return { title: flat ? "Pod tym adresem nie ma zgłoszenia" : "Nie znaleźliśmy zgłoszenia bez numeru mieszkania",
-      text: (flat ? "Prosimy sprawdzić, czy adres jest wpisany tak samo jak w zgłoszeniu. "
-        : "W bloku prosimy wpisać też numer mieszkania. ") + KANCELARIA };
+    return { title: flat ? "Pod tym adresem nie ma zgłoszenia"
+        : "Nie znaleźliśmy indywidualnego zgłoszenia: brak numeru mieszkania",
+      text: (flat ? "Prosimy sprawdzić, czy adres jest wpisany tak samo jak w zgłoszeniu. " : "") +
+        "W\u00a0razie problemów prosimy o\u00a0kontakt z\u00a0kancelarią albo z\u00a0księdzem odpowiedzialnym za rejon kolędowy. " + KANCELARIA };
   }
 
-  // Mieszkanie bez własnego terminu: ogólne dni odwiedzin budynku (z zakładki „Podział kolędy”).
+  // Mieszkanie bez własnego terminu: ogólne dni odwiedzin budynku (z zakładki „Podział kolędy”),
+  // w takiej samej kartce jak ustalony termin. Dwie pory tego samego dnia są w jednym wierszu.
   function generalDates(box, res) {
-    var today = new Date(), future = false;
+    var today = new Date(), days = [];
     today.setHours(0, 0, 0, 0);
-    var list = el("ul", "visit-days");
     (res.terminy || []).forEach(function (t) {
       var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t.data || "");
       if (!m) return;
-      var d = new Date(+m[1], +m[2] - 1, +m[3]);
-      if (d >= today) future = true;
-      var li = el("li");
-      li.append(el("strong", null, nb(wdLongFmt.format(d) + ", " + dayFmt.format(d) + " r.")),
-        document.createTextNode(", " + nb("godz. " + t.od + "\u2060–\u2060" + t.do)));
-      list.append(li);
+      var hours = t.od + "\u2060–\u2060" + t.do;   // bez łamania wiersza w środku godzin
+      var same = days.filter(function (x) { return x.data === t.data; })[0];
+      if (same) same.hours.push(hours);
+      else days.push({ data: t.data, d: new Date(+m[1], +m[2] - 1, +m[3]), hours: [hours] });
     });
-    if (!list.children.length) return false;
+    if (!days.length) return false;
+    var future = days.some(function (x) { return x.d >= today; });
     var who = String(res.ksiadz || "").trim();
+    var cals = el("div", "cals");
     var text = el("p", "visit-text");
-    text.append(el("strong", null, who ? who.charAt(0).toUpperCase() + who.slice(1) : "Kapłan"),
-      document.createTextNode(" odwiedza ten budynek:"));
+    text.append(el("strong", null, who ? who.charAt(0).toUpperCase() + who.slice(1) : "Kapłan"), " odwiedza ten budynek");
+    days.forEach(function (x, i) {
+      cals.append(calTile(x.d));
+      text.append(el("br"), el("strong", null, nb(WEEKDAY_IN[x.d.getDay()]) + ", " + nb(dayFmt.format(x.d) + " r.")), ", ");
+      x.hours.forEach(function (h, k) {
+        text.append(k ? " i " : "", el("strong", null, nb(k ? h : "godz. " + h)));
+      });
+      text.append(i < days.length - 1 ? ";" : ".");
+    });
+
     var reg = registration(box, res);
     var body = el("div", "visit");
-    body.append(el("span", "visit-lead", "Ogólny terminarz odwiedzin"), text, list);
+    body.append(el("span", "visit-lead", "Ogólny terminarz odwiedzin"), text);
     if (!future) body.append(el("span", "visit-note", "Te dni już minęły. W sprawie wizyty prosimy o kontakt. " + KANCELARIA));
     else if (!reg) body.append(el("span", "visit-note", "To terminarz całego budynku."));
     if (reg) {
@@ -331,7 +343,8 @@
       if (future) note.append(" " + reg.text);
       body.append(note);
     }
-    box.append(body);
+    box.classList.add("is-planned");
+    box.append(cals, body);
     return true;
   }
 

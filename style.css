@@ -339,10 +339,10 @@ button:disabled { opacity: .6; cursor: progress; }
 .visit-text { margin: 0; font-size: 1.12rem; line-height: 1.6; color: var(--heading); }
 .visit-text strong { font-weight: 700; color: var(--gold-darker); }
 .visit-note { margin-top: 4px; padding-top: 9px; border-top: 1px solid var(--gold); font-size: .85rem; color: var(--muted); }
-.visit-days { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 1.05rem; color: var(--heading); }
-.visit-days strong { color: var(--gold-darker); }
+.cals { display: flex; flex-direction: column; gap: 8px; }
 @media (max-width: 380px) {
   .lookup-result.is-planned { grid-template-columns: 1fr; }
+  .cals { flex-direction: row; }
 }
 .lookup-result.is-missing { background: var(--notice); border-color: var(--gold); border-left-color: var(--gold); }
 
